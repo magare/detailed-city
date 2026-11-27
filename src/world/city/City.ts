@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { AccessControlMeshBuilder } from '../../city/rendering-handoff/mesh-builders/AccessControlMeshBuilder';
 import { ActiveFrontageMeshBuilder } from '../../city/rendering-handoff/mesh-builders/ActiveFrontageMeshBuilder';
+import { BuildingArchitectureMeshBuilder } from '../../city/rendering-handoff/mesh-builders/BuildingArchitectureMeshBuilder';
 import { BuildingFacadeMeshBuilder } from '../../city/rendering-handoff/mesh-builders/BuildingFacadeMeshBuilder';
 import { BuildingMassMeshBuilder } from '../../city/rendering-handoff/mesh-builders/BuildingMassMeshBuilder';
 import { BuildingRoofMeshBuilder } from '../../city/rendering-handoff/mesh-builders/BuildingRoofMeshBuilder';
 import { CurbActivationMeshBuilder } from '../../city/rendering-handoff/mesh-builders/CurbActivationMeshBuilder';
+import { DistantLandscapeMeshBuilder } from '../../city/rendering-handoff/mesh-builders/DistantLandscapeMeshBuilder';
 import { EmergencyEquipmentMeshBuilder } from '../../city/rendering-handoff/mesh-builders/EmergencyEquipmentMeshBuilder';
 import { GreenStormwaterMeshBuilder } from '../../city/rendering-handoff/mesh-builders/GreenStormwaterMeshBuilder';
 import { IndustrialFacilityMeshBuilder } from '../../city/rendering-handoff/mesh-builders/IndustrialFacilityMeshBuilder';
@@ -19,6 +21,7 @@ import { TerrainMeshBuilder } from '../../city/rendering-handoff/mesh-builders/T
 import { TrafficCalmingMeshBuilder } from '../../city/rendering-handoff/mesh-builders/TrafficCalmingMeshBuilder';
 import { TrafficMeshBuilder } from '../../city/rendering-handoff/mesh-builders/TrafficMeshBuilder';
 import { TrafficSimulationSystem } from '../../systems/traffic/TrafficSimulationSystem';
+import { AmbientTrafficSystem } from '../../systems/traffic/AmbientTrafficSystem';
 import { TransitMeshBuilder } from '../../city/rendering-handoff/mesh-builders/TransitMeshBuilder';
 import { TreePlantingMeshBuilder } from '../../city/rendering-handoff/mesh-builders/TreePlantingMeshBuilder';
 import { WaterwayMeshBuilder } from '../../city/rendering-handoff/mesh-builders/WaterwayMeshBuilder';
@@ -55,6 +58,8 @@ import { disposeObject3D } from '../../utils/dispose';
 export interface CityRuntimeOptions {
   readonly streetLightDynamicLightLimit?: number;
   readonly streetLightShadowCastingLightLimit?: number;
+  /** Decorative background traffic on every general lane (default on). */
+  readonly ambientTraffic?: boolean;
 }
 
 export interface StreetLightRuntimeState {
@@ -69,6 +74,7 @@ export class City implements Updatable {
   readonly layerGroups: Readonly<Record<CitySceneLayerId, THREE.Group>>;
   readonly pickingCatalog: CityPickingCatalog;
   private readonly trafficSimulation: TrafficSimulationSystem = new TrafficSimulationSystem();
+  private ambientTraffic: AmbientTrafficSystem | undefined;
   private streetLightGroup: THREE.Group | undefined;
   private streetLightsEnabled = true;
 
@@ -84,11 +90,17 @@ export class City implements Updatable {
     this.build(generated, trafficPlan);
   }
 
+  private elapsedSeconds = 0;
+
   update(deltaSeconds: number): void {
+    this.elapsedSeconds += deltaSeconds;
+    this.materials.update(this.elapsedSeconds);
     this.trafficSimulation.update(deltaSeconds);
+    this.ambientTraffic?.update(deltaSeconds);
   }
 
   dispose(): void {
+    this.ambientTraffic?.dispose();
     disposeObject3D(this.group);
   }
 
@@ -142,7 +154,10 @@ export class City implements Updatable {
     this.setStreetLightObjectVisibility('StreetLightDynamicLights', enabled);
   }
 
+  private generatedForAmbientTraffic: GeneratedCity | undefined;
+
   private build(generated: GeneratedCity, trafficPlan: TrafficPlan): void {
+    this.generatedForAmbientTraffic = generated;
     this.addTerrain(generated);
     this.addWaterways(generated);
     this.addRoads(generated);
@@ -171,6 +186,7 @@ export class City implements Updatable {
 
   private addTerrain(generated: GeneratedCity): void {
     this.layerGroups.terrain.add(new TerrainMeshBuilder(this.materials).build(generated));
+    this.layerGroups.terrain.add(new DistantLandscapeMeshBuilder(this.materials).build(generated));
   }
 
   private addRoads(generated: GeneratedCity): void {
@@ -253,6 +269,12 @@ export class City implements Updatable {
     ).build(generated.buildings, detailedBuildingIds);
 
     this.layerGroups.buildings.add(roofGroup);
+    this.layerGroups.buildings.add(
+      new BuildingArchitectureMeshBuilder(this.materials, this.pickingCatalog.metadataByObjectId).build(
+        generated.buildings,
+        detailedBuildingIds
+      )
+    );
   }
 
   private addIndustrialFacilities(generated: GeneratedCity): void {
@@ -379,6 +401,11 @@ export class City implements Updatable {
     this.trafficSimulation.addVehicles(traffic.vehicles);
     this.layerGroups.networks.add(traffic.markings);
     this.layerGroups.agents.add(traffic.vehicleGroup);
+
+    if (this.runtimeOptions.ambientTraffic !== false && this.generatedForAmbientTraffic) {
+      this.ambientTraffic = new AmbientTrafficSystem(this.generatedForAmbientTraffic, this.materials);
+      this.layerGroups.agents.add(this.ambientTraffic.group);
+    }
   }
 
   private createLayerGroups(): Record<CitySceneLayerId, THREE.Group> {

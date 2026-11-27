@@ -23,6 +23,6 @@ export const renderConfig: RenderConfig = {
   fov: 48,
   maxPixelRatio: 1.75,
   near: 0.1,
-  far: 1800,
+  far: 3400,
   shadows: true
 };

@@ -4,6 +4,37 @@ import { STREET_LIGHT_EFFECTS_RENDER_LAYER } from '../rendering/layers/renderLay
 import { applyRendererQuality } from '../systems/performance/QualityManager';
 import type { WeatherPreset } from '../types/city';
 
+// Distance (view depth, metres) over which everything fades fully into the fog
+// colour. The sky dome's horizon uses the same colour, so the ground plane,
+// distant hills and highways dissolve into the sky instead of ending at a hard
+// edge.
+const HORIZON_FADE_START = 900;
+const HORIZON_FADE_END = 2500;
+let horizonFogInstalled = false;
+
+function installHorizonFog(): void {
+  if (horizonFogInstalled) {
+    return;
+  }
+
+  horizonFogInstalled = true;
+  THREE.ShaderChunk.fog_fragment = /* glsl */ `
+#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+    // Aerial perspective: far terrain settles slightly darker and bluer than
+    // the horizon sky so ridgelines stay readable as distant hills.
+    float horizonFade = smoothstep( ${HORIZON_FADE_START.toFixed(1)}, ${HORIZON_FADE_END.toFixed(1)}, vFogDepth );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor * vec3( 0.86, 0.9, 0.97 ), horizonFade );
+  #else
+    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+  #endif
+#endif
+`;
+}
+
 export class SceneBootstrap {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -15,6 +46,7 @@ export class SceneBootstrap {
     weatherPreset?: WeatherPreset
   ) {
     const weatherRendering = weatherPreset?.rendering;
+    installHorizonFog();
     this.camera = new THREE.PerspectiveCamera(
       config.fov,
       container.clientWidth / Math.max(container.clientHeight, 1),

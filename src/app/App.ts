@@ -45,7 +45,7 @@ const FAST_RENDER_CONFIG: Partial<RenderConfig> = {
 const FAST_STREET_LIGHT_DYNAMIC_LIMIT = 0;
 const DEFAULT_STREET_LIGHT_DYNAMIC_LIMIT = 32;
 const NIGHT_BACKGROUND_COLOR = 0x050914;
-const NIGHT_FOG_COLOR = 0x101827;
+const NIGHT_FOG_COLOR = 0x1a2233;
 const NIGHT_FOG_DENSITY = 0.0012;
 const NIGHT_EXPOSURE = 0.62;
 const NIGHT_HEMISPHERE_INTENSITY = 0.2;
@@ -153,6 +153,7 @@ export class App {
     this.dayLightIntensity = this.captureLightIntensity();
 
     this.atmosphere = new Atmosphere(this.bootstrap.scene, activeWeatherPreset);
+    this.atmosphere.createEnvironment(this.bootstrap.renderer);
     this.materials.applyWeatherPreset(activeWeatherPreset);
     this.city = new City(generatedCity, trafficPlan, this.materials, {
       streetLightDynamicLightLimit: getStreetLightDynamicLightLimit(this.runtimeRenderConfig),
@@ -351,6 +352,7 @@ export class App {
     this.viewport.dispose();
     this.controls.dispose();
     this.city.dispose();
+    this.atmosphere.dispose();
     this.materials.dispose();
     this.composer.dispose();
     this.bootstrap.dispose();

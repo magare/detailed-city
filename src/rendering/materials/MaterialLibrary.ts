@@ -31,6 +31,20 @@ export class MaterialLibrary {
     roughness: 0.96
   });
 
+  readonly landscape = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.97,
+    metalness: 0,
+    vertexColors: true
+  });
+
+  readonly landscapeFoliage = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0,
+    flatShading: true
+  });
+
   readonly asphalt = new THREE.MeshStandardMaterial({
     color: 0x22282d,
     roughness: 0.88
@@ -38,6 +52,39 @@ export class MaterialLibrary {
 
   readonly lanePaint = new THREE.MeshBasicMaterial({
     color: 0xece7d4
+  });
+
+  readonly buildingTrim = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.82,
+    metalness: 0.05
+  });
+
+  readonly roofTile = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.02,
+    flatShading: true
+  });
+
+  readonly aviationLight = new THREE.MeshStandardMaterial({
+    color: 0x400000,
+    emissive: 0xff1a0a,
+    emissiveIntensity: 0.6,
+    roughness: 0.4
+  });
+
+  readonly ambientVehiclePaint = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    roughness: 0.34,
+    metalness: 0.15,
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.2
+  });
+
+  readonly highwayPaint = new THREE.MeshStandardMaterial({
+    color: 0xe8e4d6,
+    roughness: 0.7
   });
 
   readonly tactilePaving = new THREE.MeshStandardMaterial({
@@ -535,6 +582,14 @@ export class MaterialLibrary {
     this.streetLightCone.opacity = night * this.weatherConeOpacity * 0.45;
   }
 
+  /** Advances time-based material animation (aviation obstruction lights). */
+  update(elapsedSeconds: number): void {
+    // Obstruction lights flash at roughly 40 flashes per minute.
+    const phase = (elapsedSeconds * 0.67) % 1;
+    const flash = phase < 0.18 ? 1 : 0.06;
+    this.aviationLight.emissiveIntensity = (0.5 + this.nightFactor * 5) * flash;
+  }
+
   applyWeatherPreset(preset: WeatherPreset): void {
     const wetness = preset.surfaceWetness;
     this.asphalt.color.lerpColors(new THREE.Color(0x22282d), new THREE.Color(0x171c21), wetness);
@@ -592,8 +647,15 @@ export class MaterialLibrary {
 
   dispose(): void {
     this.terrain.dispose();
+    this.landscape.dispose();
+    this.landscapeFoliage.dispose();
     this.asphalt.dispose();
     this.lanePaint.dispose();
+    this.highwayPaint.dispose();
+    this.ambientVehiclePaint.dispose();
+    this.buildingTrim.dispose();
+    this.roofTile.dispose();
+    this.aviationLight.dispose();
     this.tactilePaving.dispose();
     this.refugeIsland.dispose();
     this.trafficCalming.dispose();
@@ -660,10 +722,16 @@ export class MaterialLibrary {
   }
 
   /**
-   * Procedural window grid computed in world space so windows keep a constant
-   * ~2.5m x 3.1m rhythm on every instanced building mass regardless of its
-   * scale. Windows render as dark glass by day and a random subset emits warm
-   * light at night (uCityNight).
+   * Procedural facades for the instanced building masses. Each instance carries
+   * an `aFacadeStyle` attribute (style id, floor height, bays along x, bays
+   * along z) derived from the building's facade grammar, so the window grid
+   * lines up with the building's real floors and bays. Styles:
+   *   0 punched windows (residential / civic / fine-grain downtown)
+   *   1 curtain-wall glass (downtown towers)
+   *   2 ribbon windows (waterfront mid-rise)
+   *   3 industrial cladding with clerestory bands
+   * Meshes without the attribute fall back to a world-space 2.5m x 3.1m grid.
+   * Windows render as glass by day and a random subset emits light at night.
    */
   private setupBuildingWindowShader(material: THREE.MeshStandardMaterial): void {
     const uniforms = this.buildingWindowUniforms;
@@ -675,19 +743,31 @@ export class MaterialLibrary {
       shader.vertexShader = shader.vertexShader.replace(
         '#include <common>',
         `#include <common>
+         attribute vec4 aFacadeStyle;
          varying vec3 vCityWorldPos;
-         varying vec3 vCityNormal;`
+         varying vec3 vCityNormal;
+         varying vec3 vCityLocal;
+         varying vec3 vCitySize;
+         varying vec4 vFacadeStyle;
+         varying float vCitySeed;`
       );
       shader.vertexShader = shader.vertexShader.replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
          #ifdef USE_INSTANCING
-           vCityWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
-           vCityNormal = normalize((modelMatrix * instanceMatrix * vec4(normal, 0.0)).xyz);
+           mat4 cityModel = modelMatrix * instanceMatrix;
+           vec3 cityScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+           vCitySeed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
          #else
-           vCityWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-           vCityNormal = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
-         #endif`
+           mat4 cityModel = modelMatrix;
+           vec3 cityScale = vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz));
+           vCitySeed = fract(sin(dot(modelMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
+         #endif
+         vCityWorldPos = (cityModel * vec4(transformed, 1.0)).xyz;
+         vCityNormal = normalize((cityModel * vec4(normal, 0.0)).xyz);
+         vCitySize = cityScale;
+         vCityLocal = (transformed + 0.5) * cityScale;
+         vFacadeStyle = aFacadeStyle;`
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -695,62 +775,156 @@ export class MaterialLibrary {
         `#include <common>
          varying vec3 vCityWorldPos;
          varying vec3 vCityNormal;
+         varying vec3 vCityLocal;
+         varying vec3 vCitySize;
+         varying vec4 vFacadeStyle;
+         varying float vCitySeed;
          uniform float uCityNight;
          uniform float uCityWindowGlow;
 
          float cityHash(vec3 p) {
            return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+         }
+
+         float cityBox(vec2 uv, vec2 lo, vec2 hi) {
+           return step(lo.x, uv.x) * step(uv.x, hi.x) * step(lo.y, uv.y) * step(uv.y, hi.y);
          }`
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
          float cityWindowMask = 0.0;
+         float cityGlassMetal = 0.0;
+         float cityGlassRough = 0.22;
          vec3 cityWindowEmit = vec3(0.0);
          {
            vec3 cityN = normalize(vCityNormal);
+           bool cityStyled = vFacadeStyle.y > 0.5;
+           float cityStyle = cityStyled ? floor(vFacadeStyle.x + 0.5) : 0.0;
+           // Gentle ground-level grime / ambient occlusion on every wall.
+           if (abs(cityN.y) < 0.5) {
+             diffuseColor.rgb *= mix(0.78, 1.0, smoothstep(0.0, 9.0, vCityWorldPos.y));
+           }
            if (abs(cityN.y) < 0.5) {
              bool cityUseX = abs(cityN.x) > abs(cityN.z);
-             float facadeU = cityUseX ? vCityWorldPos.z : vCityWorldPos.x;
-             float planeCoord = cityUseX ? vCityWorldPos.x : vCityWorldPos.z;
-             vec2 cityCell = vec2(floor(facadeU / 2.5), floor(vCityWorldPos.y / 3.1));
-             vec2 cityUv = vec2(fract(facadeU / 2.5), fract(vCityWorldPos.y / 3.1));
+             float floorHeight = cityStyled ? vFacadeStyle.y : 3.1;
+             float bayCoord;
+             float facadeSeed;
+             if (cityStyled) {
+               float facadeWidth = max(cityUseX ? vCitySize.z : vCitySize.x, 0.5);
+               float facadeU = cityUseX ? vCityLocal.z : vCityLocal.x;
+               float bays = max(1.0, cityUseX ? vFacadeStyle.w : vFacadeStyle.z);
+               // Curtain walls split each structural bay into two glazing panels.
+               bays *= cityStyle == 1.0 ? 2.0 : 1.0;
+               bayCoord = facadeU / facadeWidth * bays;
+               facadeSeed = floor(vCitySeed * 997.0) + (cityUseX ? 31.0 : 57.0) + sign(cityUseX ? cityN.x : cityN.z) * 5.0;
+             } else {
+               float facadeU = cityUseX ? vCityWorldPos.z : vCityWorldPos.x;
+               float planeCoord = cityUseX ? vCityWorldPos.x : vCityWorldPos.z;
+               bayCoord = facadeU / 2.5;
+               facadeSeed = floor(planeCoord * 3.0) + (cityUseX ? 31.0 : 57.0);
+             }
+             float floorCoord = vCityWorldPos.y / floorHeight;
+             vec2 cityCell = vec2(floor(bayCoord), floor(floorCoord));
+             vec2 cityUv = vec2(fract(bayCoord), fract(floorCoord));
              // Fade the window grid out when cells shrink below a few pixels,
              // otherwise distant facades alias into glittering noise.
-             float cityDetailFade = 1.0 - smoothstep(0.12, 0.45, fwidth(facadeU / 2.5) + fwidth(vCityWorldPos.y / 3.1));
-             float facadeSeed = floor(planeCoord * 3.0) + (cityUseX ? 31.0 : 57.0);
-             float storefront = 1.0 - step(3.6, vCityWorldPos.y);
+             float cityDetailFade = 1.0 - smoothstep(0.12, 0.45, fwidth(bayCoord) + fwidth(floorCoord));
+             float storefrontTop = cityStyled ? max(3.4, floorHeight) : 3.6;
+             float storefront = 1.0 - step(storefrontTop, vCityWorldPos.y);
+             float roofBand = cityStyled ? step(vCitySize.y - 0.7, vCityLocal.y) : 0.0;
 
-             float upperWindow = step(0.26, cityUv.x) * step(cityUv.x, 0.74)
-               * step(0.34, cityUv.y) * step(cityUv.y, 0.8)
-               * (1.0 - storefront) * cityDetailFade;
+             float upperWindow;
+             float glassShare;
+             vec3 glassTint;
+             if (cityStyle == 1.0) {
+               upperWindow = cityBox(cityUv, vec2(0.035, 0.16), vec2(0.965, 0.96));
+               glassShare = 0.78;
+               glassTint = mix(vec3(0.09, 0.15, 0.19), vec3(0.15, 0.22, 0.25), cityHash(vec3(cityCell, 4.7)) * 0.35 + vCitySeed * 0.65);
+               cityGlassMetal = 0.75;
+               cityGlassRough = 0.07;
+               // Spandrel panels pick up a darker version of the building tint.
+               diffuseColor.rgb *= 0.62;
+             } else if (cityStyle == 2.0) {
+               upperWindow = cityBox(cityUv, vec2(0.025, 0.36), vec2(0.975, 0.86));
+               glassShare = 0.48;
+               glassTint = mix(vec3(0.12, 0.17, 0.21), vec3(0.2, 0.27, 0.31), cityHash(vec3(cityCell.y, facadeSeed, 4.7)));
+               cityGlassMetal = 0.45;
+               cityGlassRough = 0.1;
+             } else if (cityStyle == 3.0) {
+               float clerestory = step(0.5, mod(cityCell.y, 2.0));
+               upperWindow = cityBox(cityUv, vec2(0.06, 0.55), vec2(0.94, 0.86)) * clerestory;
+               glassShare = 0.15;
+               glassTint = vec3(0.2, 0.25, 0.27);
+               cityGlassMetal = 0.2;
+               cityGlassRough = 0.25;
+               // Corrugated metal cladding.
+               float ribs = 0.93 + 0.07 * sin((cityUseX ? vCityWorldPos.z : vCityWorldPos.x) * 9.0);
+               diffuseColor.rgb *= mix(1.0, ribs, cityDetailFade);
+             } else {
+               upperWindow = cityBox(cityUv, vec2(0.24, 0.32), vec2(0.76, 0.8));
+               glassShare = 0.22;
+               glassTint = mix(vec3(0.16, 0.21, 0.26), vec3(0.3, 0.37, 0.43), cityHash(vec3(cityCell, 4.7)));
+               cityGlassMetal = 0.3;
+               cityGlassRough = 0.14;
+               // Slightly darker window reveals around each opening.
+               float reveal = cityBox(cityUv, vec2(0.2, 0.27), vec2(0.8, 0.84)) * (1.0 - upperWindow);
+               diffuseColor.rgb *= 1.0 - reveal * 0.35 * cityDetailFade;
+               // Sills.
+               float sill = cityBox(cityUv, vec2(0.2, 0.26), vec2(0.8, 0.31));
+               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.76, 0.72), sill * cityDetailFade);
+             }
+             upperWindow *= (1.0 - storefront) * (1.0 - roofBand) * cityDetailFade;
+             // Floor slab / cornice line between floors on non-glass styles.
+             float slabLine = (cityStyle == 1.0 ? 0.0 : 1.0) * (1.0 - step(0.05, cityUv.y)) * cityDetailFade * (1.0 - storefront);
+             diffuseColor.rgb *= 1.0 - slabLine * 0.18;
+             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.7 + vec3(0.06), roofBand);
+
              float storefrontGlass = storefront
-               * step(0.1, cityUv.x) * step(cityUv.x, 0.9)
-               * step(0.5, vCityWorldPos.y) * (1.0 - step(3.0, vCityWorldPos.y))
+               * step(0.08, cityUv.x) * step(cityUv.x, 0.92)
+               * step(0.5, vCityWorldPos.y) * (1.0 - step(storefrontTop - 0.6, vCityWorldPos.y))
                * cityDetailFade;
 
-             vec3 glassTint = mix(vec3(0.18, 0.23, 0.29), vec3(0.34, 0.42, 0.5), cityHash(vec3(cityCell, 4.7)));
              diffuseColor.rgb = mix(diffuseColor.rgb, glassTint, upperWindow);
-             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.08, 0.1), storefrontGlass);
+             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.07, 0.09), storefrontGlass);
              diffuseColor.rgb *= mix(1.0, 0.6, storefront * (1.0 - storefrontGlass));
+             // Distant facades blend toward the average glass/wall mix.
+             diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, glassTint, glassShare * 0.8), (1.0 - cityDetailFade) * (1.0 - storefront));
 
+             // Offices light whole floors, homes light scattered rooms.
+             float floorOn = cityHash(vec3(cityCell.y, facadeSeed, 3.1));
              float litSeed = cityHash(vec3(cityCell, facadeSeed));
-             float litShare = 0.14 + 0.18 * cityHash(vec3(facadeSeed, cityCell.y, 9.3));
+             float litShare = cityStyle == 1.0 || cityStyle == 2.0
+               ? (floorOn < 0.45 ? 0.75 : 0.08)
+               : 0.12 + 0.2 * cityHash(vec3(facadeSeed, cityCell.y, 9.3));
              float upperLit = upperWindow * step(litSeed, litShare) * uCityNight;
-             float storefrontLit = storefrontGlass * step(cityHash(vec3(cityCell, 8.2)), 0.3) * uCityNight;
+             float storefrontLit = storefrontGlass * step(cityHash(vec3(cityCell, 8.2)), 0.45) * uCityNight;
 
-             vec3 warm = mix(vec3(1.0, 0.6, 0.3), vec3(1.0, 0.87, 0.64), cityHash(vec3(cityCell, facadeSeed + 2.0)));
+             vec3 warm = mix(vec3(1.0, 0.6, 0.3), vec3(1.0, 0.86, 0.62), cityHash(vec3(cityCell, facadeSeed + 2.0)));
+             vec3 cool = mix(vec3(0.82, 0.9, 1.0), vec3(1.0, 0.95, 0.85), cityHash(vec3(cityCell, facadeSeed + 5.0)));
+             vec3 lightColor = cityStyle == 1.0 || cityStyle == 2.0 ? cool : warm;
+             float dimmer = 0.55 + 0.45 * cityHash(vec3(cityCell, facadeSeed + 11.0));
              cityWindowMask = max(upperWindow, storefrontGlass);
-             cityWindowEmit = warm * max(upperLit, storefrontLit);
-             // Distant facades: smooth aggregate glow instead of aliased windows.
-             cityWindowEmit += vec3(1.0, 0.78, 0.5) * litShare * (1.0 - cityDetailFade) * (1.0 - storefront) * 1.05 * uCityNight;
+             cityWindowEmit = lightColor * upperLit * dimmer + warm * storefrontLit;
+             // Distant facades: smooth aggregate glow proportional to the
+             // glazed area that is actually lit, instead of aliased windows.
+             float averageLit = cityStyle == 1.0 || cityStyle == 2.0 ? 0.3 : 0.2;
+             // Keep a hint of floor-by-floor variation even when the grid is
+             // too small to resolve individual windows.
+             float floorBand = 0.35 + 1.3 * cityHash(vec3(floor(vCityWorldPos.y / (floorHeight * 3.0)), facadeSeed, 6.1));
+             cityWindowEmit += mix(warm, lightColor, 0.5) * averageLit * glassShare * 0.32 * floorBand * (1.0 - cityDetailFade) * (1.0 - storefront) * (1.0 - roofBand) * uCityNight;
            }
          }`
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-         roughnessFactor = mix(roughnessFactor, 0.22, cityWindowMask);`
+         roughnessFactor = mix(roughnessFactor, cityGlassRough, cityWindowMask);`
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+         metalnessFactor = mix(metalnessFactor, cityGlassMetal, cityWindowMask * (1.0 - uCityNight * 0.7));`
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <emissivemap_fragment>',
@@ -758,6 +932,33 @@ export class MaterialLibrary {
          totalEmissiveRadiance += cityWindowEmit * uCityWindowGlow;`
       );
     };
+  }
+
+  /**
+   * Per-instance facade parameters for {@link setupBuildingWindowShader}:
+   * (style, typical floor height, bays along x faces, bays along z faces).
+   */
+  getBuildingFacadeStyle(building: BuildingPlan): readonly [number, number, number, number] {
+    const grammar = building.facadeGrammar;
+    const palette = grammar.materialPaletteId;
+    const northSide = grammar.sides.find((side) => side.side === 'north' || side.side === 'south');
+    const eastSide = grammar.sides.find((side) => side.side === 'east' || side.side === 'west');
+    let style = 0;
+
+    if (building.typology.kind === 'industrial' || building.typology.kind === 'warehouse') {
+      style = 3;
+    } else if (palette.includes('tower-grid') || (building.district === 'downtown' && building.heightMeters > 52)) {
+      style = 1;
+    } else if (building.district === 'waterfront') {
+      style = 2;
+    }
+
+    return [
+      style,
+      Math.max(2.6, grammar.floorGrid.typicalFloorHeightMeters),
+      Math.max(1, northSide?.bayCount ?? Math.round(building.size.x / 3)),
+      Math.max(1, eastSide?.bayCount ?? Math.round(building.size.z / 3))
+    ];
   }
 
   private setupClippingShader(material: THREE.Material): void {

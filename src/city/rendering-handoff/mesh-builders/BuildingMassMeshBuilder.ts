@@ -19,6 +19,11 @@ export class BuildingMassMeshBuilder {
       'color',
       new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count * 3).fill(1), 3)
     );
+    const facadeStyles = new Float32Array(buildings.length * 4);
+    buildings.forEach((building, index) => {
+      facadeStyles.set(this.materials.getBuildingFacadeStyle(building), index * 4);
+    });
+    geometry.setAttribute('aFacadeStyle', new THREE.InstancedBufferAttribute(facadeStyles, 4));
     const mesh = new THREE.InstancedMesh(
       geometry,
       this.materials.getBuildingMassMaterials(),

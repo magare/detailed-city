@@ -4,7 +4,9 @@ import type { WeatherPreset } from '../../types/city';
 export function createCityLighting(scene: THREE.Scene, weatherPreset?: WeatherPreset): void {
   const rendering = weatherPreset?.rendering;
 
-  const ambient = new THREE.HemisphereLight(0xbdd4ec, 0x42493c, rendering?.hemisphereIntensity ?? 0.55);
+  // Image based lighting from the sky (Atmosphere) supplies most of the ambient
+  // term, so the hemisphere light only adds a little ground bounce.
+  const ambient = new THREE.HemisphereLight(0xbdd4ec, 0x42493c, (rendering?.hemisphereIntensity ?? 0.55) * 0.6);
   ambient.name = 'HemisphereLight';
   scene.add(ambient);
 
