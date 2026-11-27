@@ -217,6 +217,8 @@ export class AmbientTrafficSystem implements Updatable {
     const wheels = new THREE.InstancedMesh(geometries.wheels, this.materials.vehicleTire, count);
     const headlights = new THREE.InstancedMesh(geometries.headlights, this.materials.vehicleHeadlight, count);
     const taillights = new THREE.InstancedMesh(geometries.taillights, this.materials.vehicleTaillight, count);
+    const beams = new THREE.InstancedMesh(geometries.beams, this.materials.headlightBeam, count);
+    const tailGlows = new THREE.InstancedMesh(geometries.tailGlows, this.materials.taillightGlow, count);
     const color = new THREE.Color();
     let seed = 99;
 
@@ -231,8 +233,12 @@ export class AmbientTrafficSystem implements Updatable {
     wheels.name = 'AmbientVehicleWheelInstances';
     headlights.name = 'AmbientVehicleHeadlightInstances';
     taillights.name = 'AmbientVehicleTaillightInstances';
+    beams.name = 'AmbientVehicleHeadlightBeamInstances';
+    tailGlows.name = 'AmbientVehicleTaillightGlowInstances';
+    beams.renderOrder = 2;
+    tailGlows.renderOrder = 2;
 
-    for (const mesh of [body, glass, wheels, headlights, taillights]) {
+    for (const mesh of [body, glass, wheels, headlights, taillights, beams, tailGlows]) {
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
       mesh.raycast = () => undefined;
@@ -361,7 +367,10 @@ function closestToCenter<T extends { readonly center: { readonly x: number; read
 }
 
 /** Unit car (length 4.6m, width 1.9m, height 1.5m), +z forward, origin on the road. */
-function createCarGeometries(): Record<'body' | 'glass' | 'wheels' | 'headlights' | 'taillights', THREE.BufferGeometry> {
+function createCarGeometries(): Record<
+  'body' | 'glass' | 'wheels' | 'headlights' | 'taillights' | 'beams' | 'tailGlows',
+  THREE.BufferGeometry
+> {
   const length = 4.6;
   const width = 1.9;
   const wheelRadius = 0.33;
@@ -409,7 +418,17 @@ function createCarGeometries(): Record<'body' | 'glass' | 'wheels' | 'headlights
       })
     );
 
+  // Flat light pools on the road surface (uv v = 1 at the car).
+  const beams = new THREE.PlaneGeometry(3.4, 11);
+  beams.rotateX(-Math.PI / 2);
+  beams.translate(0, 0.14, length / 2 + 5.5);
+  const tailGlows = new THREE.PlaneGeometry(2.8, 2.6);
+  tailGlows.rotateX(-Math.PI / 2);
+  tailGlows.translate(0, 0.14, -length / 2 - 0.9);
+
   return {
+    beams,
+    tailGlows,
     body,
     glass,
     wheels: mergeGeometries(wheelParts),

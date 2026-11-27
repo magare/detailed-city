@@ -13,7 +13,7 @@ export class MaterialLibrary {
   private readonly terrainTexture = createTerrainTexture();
   private readonly buildingWindowUniforms = {
     uCityNight: { value: 0 },
-    uCityWindowGlow: { value: 1.4 }
+    uCityWindowGlow: { value: 0.8 }
   };
   private nightFactor = 0;
   private weatherConeOpacity = 0.14;
@@ -52,6 +52,30 @@ export class MaterialLibrary {
 
   readonly lanePaint = new THREE.MeshBasicMaterial({
     color: 0xece7d4
+  });
+
+  private readonly headlightBeamTexture = createGlowTexture('beam');
+  private readonly taillightGlowTexture = createGlowTexture('radial');
+
+  /** Additive light pools cast on the road by ambient traffic at night. */
+  readonly headlightBeam = new THREE.MeshBasicMaterial({
+    color: 0xffe7b8,
+    map: this.headlightBeamTexture,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  });
+
+  readonly taillightGlow = new THREE.MeshBasicMaterial({
+    color: 0xff2a14,
+    map: this.taillightGlowTexture,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
   });
 
   readonly buildingTrim = new THREE.MeshStandardMaterial({
@@ -576,6 +600,12 @@ export class MaterialLibrary {
     this.vehicleHeadlight.emissiveIntensity = 0.9 + night * 3.4;
     this.vehicleTaillight.emissiveIntensity = 0.8 + night * 2.6;
     this.taxiSign.emissiveIntensity = 0.7 + night * 2.2;
+    this.headlightBeam.opacity = night * 0.55;
+    this.taillightGlow.opacity = night * 0.7;
+    this.headlightBeam.visible = night > 0.01;
+    this.taillightGlow.visible = night > 0.01;
+    // Unlit road paint must not glow in the dark.
+    this.lanePaint.color.setHex(0xece7d4).multiplyScalar(1 - night * 0.72);
     this.streetLightGlow.opacity = night * 0.85;
     this.streetLightIllumination.opacity = night * 0.08;
     this.streetLightDynamicReceiver.opacity = night * 0.12;
@@ -652,6 +682,10 @@ export class MaterialLibrary {
     this.asphalt.dispose();
     this.lanePaint.dispose();
     this.highwayPaint.dispose();
+    this.headlightBeam.dispose();
+    this.taillightGlow.dispose();
+    this.headlightBeamTexture.dispose();
+    this.taillightGlowTexture.dispose();
     this.ambientVehiclePaint.dispose();
     this.buildingTrim.dispose();
     this.roofTile.dispose();
@@ -901,9 +935,9 @@ export class MaterialLibrary {
              float storefrontLit = storefrontGlass * step(cityHash(vec3(cityCell, 8.2)), 0.45) * uCityNight;
 
              vec3 warm = mix(vec3(1.0, 0.6, 0.3), vec3(1.0, 0.86, 0.62), cityHash(vec3(cityCell, facadeSeed + 2.0)));
-             vec3 cool = mix(vec3(0.82, 0.9, 1.0), vec3(1.0, 0.95, 0.85), cityHash(vec3(cityCell, facadeSeed + 5.0)));
+             vec3 cool = mix(vec3(1.0, 0.94, 0.8), vec3(1.0, 0.8, 0.55), cityHash(vec3(cityCell, facadeSeed + 5.0)));
              vec3 lightColor = cityStyle == 1.0 || cityStyle == 2.0 ? cool : warm;
-             float dimmer = 0.55 + 0.45 * cityHash(vec3(cityCell, facadeSeed + 11.0));
+             float dimmer = 0.35 + 0.65 * cityHash(vec3(cityCell, facadeSeed + 11.0));
              cityWindowMask = max(upperWindow, storefrontGlass);
              cityWindowEmit = lightColor * upperLit * dimmer + warm * storefrontLit;
              // Distant facades: smooth aggregate glow proportional to the
@@ -912,7 +946,7 @@ export class MaterialLibrary {
              // Keep a hint of floor-by-floor variation even when the grid is
              // too small to resolve individual windows.
              float floorBand = 0.35 + 1.3 * cityHash(vec3(floor(vCityWorldPos.y / (floorHeight * 3.0)), facadeSeed, 6.1));
-             cityWindowEmit += mix(warm, lightColor, 0.5) * averageLit * glassShare * 0.32 * floorBand * (1.0 - cityDetailFade) * (1.0 - storefront) * (1.0 - roofBand) * uCityNight;
+             cityWindowEmit += mix(warm, lightColor, 0.5) * averageLit * glassShare * 0.5 * floorBand * (1.0 - cityDetailFade) * (1.0 - storefront) * (1.0 - roofBand) * uCityNight;
            }
          }`
       );
@@ -1009,6 +1043,34 @@ function createVehiclePaint(color: THREE.ColorRepresentation): THREE.MeshPhysica
     clearcoat: 0.65,
     clearcoatRoughness: 0.18
   });
+}
+
+function createGlowTexture(kind: 'beam' | 'radial'): THREE.DataTexture {
+  const size = 64;
+  const texture = createDataTexture(size, size, (x, y) => {
+    const u = (x + 0.5) / size;
+    const v = (y + 0.5) / size;
+    let alpha: number;
+
+    if (kind === 'beam') {
+      // v = 1 at the vehicle, fading out along the beam and to its sides.
+      const across = 1 - Math.min(1, Math.abs(u - 0.5) * 2 / (0.45 + 0.55 * (1 - v)));
+      alpha = Math.pow(v, 1.6) * Math.pow(Math.max(0, across), 1.4);
+    } else {
+      const distance = Math.min(1, Math.hypot(u - 0.5, v - 0.5) * 2);
+      alpha = Math.pow(1 - distance, 2);
+    }
+
+    const value = 255 * alpha;
+    return [value, value, value, value];
+  });
+
+  texture.name = kind === 'beam' ? 'HeadlightBeamGlow' : 'TaillightGlow';
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 function createTerrainTexture(): THREE.DataTexture {
